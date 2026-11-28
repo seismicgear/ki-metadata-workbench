@@ -209,7 +209,8 @@ function setRaw(doc, p, edit) {
     if (source && !source.writable)
         throw Error('This field is inspection-only.');
     p.raw = p.raw.filter(r => r.namespace !== edit.namespace || r.key !== edit.key);
-    if ((source?.value ?? null) !== edit.value)
+    // Cleanup runs before explicit edits, so restoring a source value still needs a patch.
+    if (p.policy !== 'keep' || (source?.value ?? null) !== edit.value)
         p.raw.push({ ...edit });
 }
 function formatBytes(value) {

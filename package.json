@@ -1,7 +1,7 @@
 {
   "name": "ki-metadata-workbench",
   "productName": "KI Metadata Workbench",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "A local metadata workbench by Kuykendall Industries. Rust core, Electron shell, framework-free TypeScript UI.",
   "author": "Kuykendall Industries",
   "license": "UNLICENSED",

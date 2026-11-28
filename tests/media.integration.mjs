@@ -1,6 +1,7 @@
 // Real media fixtures. Native checks require a compiled Rust engine; never substitute a mock.
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import assert from 'node:assert/strict';
+import {emptyPatch,setPolicy,setRaw} from '../dist/renderer/model.js';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ki-media-tests-'));
 const core=process.env.KI_CORE||path.resolve('native/target/release/ki-meta'+(process.platform==='win32'?'.exe':''));
 // A full fixture encoder can differ from the restricted tools the native app ships.
@@ -30,6 +31,25 @@ try{
     check('Native copy refuses clobber',()=>assert.throws(()=>save(mp3,patch({title:'x'}),path.join(dir,'native.mp3'))));
     check('Native stale etag refuses edit',()=>assert.throws(()=>save(mp3,patch({title:'x'}),path.join(dir,'stale.mp3'),{expected_etag:'0'.repeat(64)})));
     check('Native descriptive clear removes comment',()=>{const p=patch({title:'Public'});p.policy='clear_descriptive';const result=save(mp3,p,path.join(dir,'clean.mp3'));assert.equal(result.after.fields.comment,undefined);assert.equal(result.after.fields.title,'Public');});
+    const rawSource=save(mp3,patch({comment:'Keep this native comment'}),path.join(dir,'raw-source.mp3')).output;
+    check('Native privacy removes a native comment without an explicit override',()=>{
+      assert.equal(inspect(rawSource).fields.comment,'Keep this native comment');
+      const p=emptyPatch();p.policy='privacy';
+      assert.equal(save(rawSource,p,path.join(dir,'privacy-control.mp3')).after.fields.comment,undefined);
+    });
+    for(const [policy,key,field] of [['clear_descriptive','TrackTitle','title'],['privacy','Comment','comment']]){
+      check(`Renderer native ${key} edit survives ${policy} and verified readback`,()=>{
+        const source=inspect(rawSource),original=fs.readFileSync(rawSource),p=emptyPatch();
+        const tag=source.raw.find(r=>r.namespace==='Id3v2'&&r.key===key&&r.writable);assert.ok(tag);
+        setPolicy(source,p,policy);setRaw(source,p,{namespace:tag.namespace,key:tag.key,value:tag.value});
+        const result=save(rawSource,p,path.join(dir,`retained-${policy}.mp3`)),reopened=inspect(result.output);
+        assert.equal(result.verification.status,'matched');assert.equal(reopened.fields[field],tag.value);
+        assert.ok(reopened.raw.some(r=>r.namespace===tag.namespace&&r.key===key&&r.value===tag.value));
+        if(policy==='clear_descriptive')assert.equal(reopened.fields.comment,undefined);
+        else assert.equal(reopened.fields.title,source.fields.title);
+        assert.deepEqual(fs.readFileSync(rawSource),original);
+      });
+    }
     check('Native replacement backup and full-file restoration',()=>{const original=fs.readFileSync(wav);const result=save(wav,patch({title:'Edited'}),null,{replace_original:true});assert.ok(result.backup);assert.deepEqual(fs.readFileSync(result.backup),original);rpc('restore',{journal:result.journal});assert.deepEqual(fs.readFileSync(wav),original);});
     for(const ext of ['png','jpg']){
       const image=path.join(dir,'source.'+ext);ff(['-f','lavfi','-i','color=c=blue:s=64x64','-frames:v','1','-threads','1',image]);
