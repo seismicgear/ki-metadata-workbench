@@ -74,7 +74,8 @@ export function setRaw(doc:Inspection,p:Patch,edit:RawEdit):void {
   const source=doc.raw.find(r=>r.namespace===edit.namespace&&r.key===edit.key);
   if(source&&!source.writable)throw Error('This field is inspection-only.');
   p.raw=p.raw.filter(r=>r.namespace!==edit.namespace||r.key!==edit.key);
-  if((source?.value??null)!==edit.value)p.raw.push({...edit});
+  // Cleanup runs before explicit edits, so restoring a source value still needs a patch.
+  if(p.policy!=='keep'||(source?.value??null)!==edit.value)p.raw.push({...edit});
 }
 export function formatBytes(value:number):string {
   if(!Number.isFinite(value)||value<0)return 'Unknown';
