@@ -15,6 +15,7 @@ try{
   await click('Undo');await page.getByLabel('Metadata cleanup policy').selectOption(policy);
   await page.getByRole('button',{name:/^Raw tags/}).click();await page.getByLabel('Filter raw tags').fill(key);
   await page.getByRole('button',{name:'Edit',exact:true}).first().click();await page.locator('dialog textarea').fill(value);await page.locator('dialog button[type=submit]').click();
+  await page.waitForFunction(key=>document.getElementById('changes-panel')?.textContent?.includes('Id3v2 / '+key),key);
   assert.match(await page.locator('#changes-panel').innerText(),new RegExp('Id3v2 / '+key));
   assert.ok((await page.locator('#changes-panel').innerText()).includes(value));
   pass(`Explicit original ${key} value remains staged under ${policy}`);
