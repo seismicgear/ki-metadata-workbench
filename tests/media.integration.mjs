@@ -50,6 +50,46 @@ try{
         assert.deepEqual(fs.readFileSync(rawSource),original);
       });
     }
+    const riff=path.join(dir,'riff-source.wav');
+    ff(['-f','lavfi','-i','sine=frequency=330:duration=1','-c:a','pcm_s16le','-metadata','title=Original RIFF title','-metadata','comment=Private RIFF comment',riff]);
+    const riffDoc=inspect(riff),riffBytes=fs.readFileSync(riff);
+    const riffTag=key=>{const tag=riffDoc.raw.find(r=>r.namespace==='RiffInfo'&&r.key===key&&r.writable);assert.ok(tag);return tag;};
+    const riffTitle=riffTag('TrackTitle'),riffComment=riffTag('Comment');
+    const riffPatch=(policy,key,value)=>{const p=emptyPatch();setPolicy(riffDoc,p,policy);setRaw(riffDoc,p,{namespace:'RiffInfo',key,value});return p;};
+    const saveRiff=(p,name)=>{const result=save(riff,p,path.join(dir,name));assert.equal(result.verification.status,'matched');assert.deepEqual(fs.readFileSync(riff),riffBytes);return inspect(result.output);};
+    check('Native WAV secondary tags support verified keep-policy edits',()=>{
+      const after=saveRiff(riffPatch('keep','TrackTitle','Changed RIFF title'),'riff-kept.wav');
+      assert.equal(after.fields.title,'Changed RIFF title');assert.equal(after.fields.comment,riffComment.value);
+      assert.ok(after.raw.some(r=>r.namespace==='RiffInfo'&&r.key==='TrackTitle'&&r.value==='Changed RIFF title'));
+    });
+    check('Native WAV cleanup without overrides removes secondary metadata',()=>{
+      const p=emptyPatch();setPolicy(riffDoc,p,'clear_descriptive');const after=saveRiff(p,'riff-cleared.wav');
+      assert.equal(after.fields.title,undefined);assert.equal(after.fields.comment,undefined);
+      assert.ok(after.raw.every(r=>r.namespace!=='RiffInfo'));
+    });
+    check('Native audio rejects a tag family absent from the source and primary writer',()=>{
+      for(const policy of ['keep','clear_descriptive']){
+        const p=emptyPatch();p.policy=policy;p.raw=[{namespace:'VorbisComments',key:'TrackTitle',value:'Unrelated family'}];
+        const out=path.join(dir,`riff-invalid-${policy}.wav`);assert.throws(()=>save(riff,p,out),/Unknown tag family VorbisComments/);
+        assert.equal(fs.existsSync(out),false);assert.deepEqual(fs.readFileSync(riff),riffBytes);
+      }
+    });
+    check('Native WAV privacy preserves an explicit secondary comment and untouched title',()=>{
+      const after=saveRiff(riffPatch('privacy','Comment',riffComment.value),'riff-private-override.wav');
+      assert.equal(after.fields.comment,riffComment.value);assert.equal(after.fields.title,riffTitle.value);
+    });
+    for(const [name,value] of [['original',riffTitle.value],['changed','Changed after cleanup']]){
+      check(`Renderer WAV secondary ${name} title survives cleanup without restoring other tags`,()=>{
+        const p=riffPatch('clear_descriptive','TrackTitle',value);p.fields.artist='Explicit artist';
+        const after=saveRiff(p,`riff-restored-${name}.wav`);
+        assert.equal(after.fields.title,value);assert.equal(after.fields.artist,'Explicit artist');assert.equal(after.fields.comment,undefined);
+        assert.deepEqual(after.raw.filter(r=>r.namespace==='RiffInfo').map(({key,value})=>({key,value})),[{key:'TrackTitle',value}]);
+      });
+    }
+    check('Native WAV explicit secondary deletion remains successful after cleanup',()=>{
+      const after=saveRiff(riffPatch('clear_descriptive','TrackTitle',null),'riff-explicit-removal.wav');
+      assert.equal(after.fields.title,undefined);assert.ok(after.raw.every(r=>r.namespace!=='RiffInfo'));
+    });
     check('Native replacement backup and full-file restoration',()=>{const original=fs.readFileSync(wav);const result=save(wav,patch({title:'Edited'}),null,{replace_original:true});assert.ok(result.backup);assert.deepEqual(fs.readFileSync(result.backup),original);rpc('restore',{journal:result.journal});assert.deepEqual(fs.readFileSync(wav),original);});
     for(const ext of ['png','jpg']){
       const image=path.join(dir,'source.'+ext);ff(['-f','lavfi','-i','color=c=blue:s=64x64','-frames:v','1','-threads','1',image]);
