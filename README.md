@@ -1,7 +1,7 @@
 <div align="center">
 <img src="assets/metadata-mark.svg" width="100" alt="METADATA">
 
-# METADATA · 0.4.1
+# METADATA · 0.4.2
 ### Know what you share.
 
 A free, standalone file utility by **Kuykendall Industries**. Prepared for the Array launcher.
@@ -13,6 +13,8 @@ A free, standalone file utility by **Kuykendall Industries**. Prepared for the A
 Read the [Software and Privacy Notice](LEGAL.md), also available offline from **Legal & privacy** in the desktop. It covers local processing, retained history and backups, exports, licenses, and KI contact and privacy requests. Version 0.4.1 includes the offline notice and passed the existing Windows and Linux release checks. Earlier releases remain available in the release history.
 
 ## Download and open
+
+The source tree is the 0.4.2 candidate, which fixes explicit native tags being lost during cleanup. The links below remain on the verified 0.4.1 downloads until both new platform builds qualify and the immutable 0.4.2 release is published.
 
 [GitHub Releases](https://github.com/seismicgear/ki-metadata-workbench/releases/tag/v0.4.1) · [Build and qualification](https://github.com/seismicgear/ki-metadata-workbench/actions/workflows/windows-release.yml)
 
