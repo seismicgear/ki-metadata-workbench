@@ -17,6 +17,35 @@ test('label and publisher both exist as distinct semantic fields',()=>{assert.ok
 test('known read-only raw fields reject editing',()=>assert.throws(()=>setRaw(doc(),emptyPatch(),{namespace:'Id3v2',key:'Binary',value:'hack'})));
 test('repeated native edit is a single sparse operation',()=>{const p=emptyPatch();setRaw(doc(),p,{namespace:'Id3v2',key:'TrackTitle',value:'one'});setRaw(doc(),p,{namespace:'Id3v2',key:'TrackTitle',value:'two'});assert.equal(p.raw.length,1);assert.equal(p.raw[0].value,'two');});
 test('native reversion removes native patch',()=>{const p=emptyPatch();setRaw(doc(),p,{namespace:'Id3v2',key:'TrackTitle',value:'one'});setRaw(doc(),p,{namespace:'Id3v2',key:'TrackTitle',value:'Before'});assert.equal(p.raw.length,0);});
+for(const policy of ['clear_descriptive','privacy'])for(const priorEdit of [false,true]){
+  test(`${policy} retains an explicit original native value${priorEdit?' after another draft':''}`,()=>{
+    const d=doc(),p=emptyPatch();d.raw.push({namespace:'Id3v2',key:'Comment',value:'Keep this comment',writable:true});
+    const original=structuredClone(d),edit={namespace:'Id3v2',key:'Comment',value:'Keep this comment'};
+    setPolicy(d,p,policy);setRaw(d,p,{namespace:'Id3v2',key:'TrackTitle',value:'Another draft'});
+    if(priorEdit)setRaw(d,p,{...edit,value:'Temporary comment'});
+    setRaw(d,p,edit);
+    assert.deepEqual(p.raw,[{namespace:'Id3v2',key:'TrackTitle',value:'Another draft'},edit]);
+    assert.deepEqual(d,original);
+  });
+}
+test('keep policy omits unchanged native values and preserves unrelated edits',()=>{
+  const d=doc(),p=emptyPatch();setRaw(d,p,{namespace:'Id3v2',key:'Comment',value:'A draft'});
+  setRaw(d,p,{namespace:'Id3v2',key:'TrackTitle',value:'Before'});
+  assert.deepEqual(p.raw,[{namespace:'Id3v2',key:'Comment',value:'A draft'}]);
+});
+test('cleanup native deletion remains explicit',()=>{
+  for(const policy of ['clear_descriptive','privacy']){
+    const d=doc(),p=emptyPatch();setPolicy(d,p,policy);setRaw(d,p,{namespace:'Id3v2',key:'TrackTitle',value:null});
+    assert.deepEqual(p.raw,[{namespace:'Id3v2',key:'TrackTitle',value:null}]);
+  }
+});
+test('cleanup does not permit changing read-only native tags or mutate drafts on rejection',()=>{
+  for(const policy of ['clear_descriptive','privacy']){
+    const d=doc(),p=emptyPatch();setPolicy(d,p,policy);setRaw(d,p,{namespace:'Id3v2',key:'TrackTitle',value:'Draft'});
+    const before=structuredClone(p);assert.throws(()=>setRaw(d,p,{namespace:'Id3v2',key:'Binary',value:'bytes'}),/inspection-only/);
+    assert.deepEqual(p,before);
+  }
+});
 test('artwork operation is part of dirty state',()=>{const p=emptyPatch();p.artwork={action:'remove'};assert.ok(dirty(p));assert.equal(changeCount(p),1);});
 test('duration renders correctly',()=>{assert.equal(formatDuration(435.96),'7:15');assert.equal(formatDuration(null),'—');});
 test('sizes are binary and guard invalid input',()=>{assert.equal(formatBytes(1048576),'1.0 MiB');assert.equal(formatBytes(NaN),'Unknown');});
