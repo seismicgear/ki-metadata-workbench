@@ -109,9 +109,9 @@ pub fn write(path: &Path, patch: &Patch) -> Result<Vec<String>> {
     let tag_type = primary(&file);
     let mut warnings = Vec::new();
     let options = WriteOptions::new().respect_read_only(false).use_id3v23(true);
+    let mut families: Vec<_> = file.tags().iter().map(|t| t.tag_type()).collect();
     if patch.policy == Policy::ClearDescriptive {
-        let families: Vec<_> = file.tags().iter().map(|t| t.tag_type()).collect();
-        for family in families {
+        for family in &families {
             // Lofty's path-removal helper opens a read-only handle. Removal
             // requires the explicit read/write handle on the staging file.
             let mut handle = File::options().read(true).write(true).open(path)?;
@@ -120,7 +120,7 @@ pub fn write(path: &Path, patch: &Patch) -> Result<Vec<String>> {
         file = lofty::read_from_path(path)?;
     }
     if file.tag(tag_type).is_none() { file.insert_tag(Tag::new(tag_type)); }
-    let families: Vec<_> = file.tags().iter().map(|t| t.tag_type()).collect();
+    if !families.contains(&tag_type) { families.push(tag_type); }
     if patch.policy == Policy::Privacy {
         for family in &families {
             if let Some(tag) = file.tag_mut(*family) { tag.retain(|item| !sensitive(item.key())); }
@@ -148,6 +148,12 @@ pub fn write(path: &Path, patch: &Patch) -> Result<Vec<String>> {
         let key = parse_key(&edit.key)?;
         let family = families.iter().copied().find(|f| format!("{f:?}") == edit.namespace)
             .ok_or_else(|| anyhow!("Unknown tag family {}", edit.namespace))?;
+        // Cleanup may remove a known secondary family. Restore only explicit values,
+        // leaving already-removed fields absent and unrelated source tags cleared.
+        if file.tag(family).is_none() {
+            if edit.value.is_none() { continue; }
+            file.insert_tag(Tag::new(family));
+        }
         let tag = file.tag_mut(family).context("Tag family disappeared")?;
         tag.remove_key(key);
         if let Some(text) = &edit.value {
