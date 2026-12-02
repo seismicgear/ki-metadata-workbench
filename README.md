@@ -1,3 +1,11 @@
+<!-- BEGIN KI-NO-VERCEL-PREVIEW-DIRECTIVE -->
+## Owner directive — no Vercel Preview deployments (2026-12-01)
+
+For development and release of KI repositories and KI-owned Vercel projects, Vercel Preview deployments must remain disabled. Never create, enable, redeploy, or trigger Vercel Preview deployments, or relax ignored-build/branch controls to permit them, without a new explicit owner instruction. Verify release branches using existing authorized, already-paid execution infrastructure. The feature → release → main lifecycle requires one coordinated production promotion; a release branch does not authorize a hosted Preview deployment.
+
+This owner instruction supersedes older directions to use Vercel Preview deployments. Preserve the current ignored-build and production-branch controls.
+<!-- END KI-NO-VERCEL-PREVIEW-DIRECTIVE -->
+
 <div align="center">
 <img src="assets/metadata-mark.svg" width="100" alt="METADATA">
 
