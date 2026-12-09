@@ -203,12 +203,20 @@ jobs:
           path: release/qualified/linux
       - name: Verify both platforms and assemble the complete candidate
         run: python3 scripts/assemble-release.py
+      - name: Retain final bytes for independent owner approval
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: metadata-complete-release-candidate
+          path: release/publish/*
+          retention-days: 14
+          if-no-files-found: error
       - name: Publish the immutable versioned preview
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          python3 scripts/assemble-release.py --verify-publish
           version=$(node -p "require('./package.json').version")
           tag="v${version}"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

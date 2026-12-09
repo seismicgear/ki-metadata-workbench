@@ -1,7 +1,8 @@
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{io::{Read, Write}, path::Path, process::{Command, Stdio}, thread, time::Duration};
-use wait_timeout::ChildExt;
+use crate::{authority,custody,process::ProcessTree};
+use zeroize::{Zeroize,Zeroizing};
 
 pub fn executable(name: &str) -> String {
     let var = match name { "ffmpeg" => "KI_FFMPEG", "ffprobe" => "KI_FFPROBE", "exiftool" => "KI_EXIFTOOL", _ => "KI_UNKNOWN_TOOL" };
@@ -24,47 +25,89 @@ fn read_bounded(mut reader: impl Read, maximum: u64) -> (Vec<u8>, bool) {
                 let remaining = maximum.saturating_sub(bytes.len() as u64) as usize;
                 bytes.extend_from_slice(&buf[..n.min(remaining)]);
                 if n > remaining { truncated = true; }
+                buf[..n].fill(0);
             }
         }
     }
     (bytes, truncated)
 }
-pub fn run(name: &str, args: &[String], timeout: u64) -> Result<Vec<u8>> {
-    let mut command = Command::new(executable(name));
-    // Windows Perl receives command-line text through a legacy code page.
-    // Pipe UTF-8 arguments instead, without putting employee metadata in a
-    // temporary argument file. CSTR keeps newlines and backslashes inside one
-    // argument; values cannot introduce a second ExifTool option.
-    let input = if cfg!(windows) && name == "exiftool" {
-        if args.first().map(String::as_str) != Some("-config") || args.get(1).map(String::as_str) != Some("") {
-            bail!("ExifTool calls must disable user configuration");
+struct ToolAdmission{file:custody::FileLease,id:String}
+impl ToolAdmission{
+    fn current(&self)->Result<()>{self.file.check()?;authority::check_current()}
+}
+impl Drop for ToolAdmission{
+    fn drop(&mut self){let _=authority::request("tool-release",json!({"admissionId":self.id}));}
+}
+pub fn run(name:&str,args:&[String],timeout:u64)->Result<Vec<u8>>{
+    authority::check_current()?;
+    if !matches!(name,"ffmpeg"|"ffprobe"|"exiftool")||args.len()>4096||args.iter().map(String::len).sum::<usize>()>8*1024*1024
+        ||args.iter().any(|a|a.contains('\0'))||timeout==0||timeout>900{bail!("Media tool request exceeds its bound");}
+    let selected=std::path::PathBuf::from(executable(name));
+    if !selected.is_absolute(){bail!("Choose and enroll an absolute media-tool executable in Tools");}
+    let mut file=custody::FileLease::open(&selected,false,2*1024*1024*1024)?;
+    let (sha256,sha512)=file.digests()?;
+    let admitted=authority::request("tool-admit",json!({"name":name,"path":selected,"sha256":sha256,"sha512":sha512,"bytes":file.len(),
+        "argsDigest":authority::sha512(&json!(args))?}))?;
+    let id=admitted["admissionId"].as_str().filter(|v|!v.is_empty()&&v.len()<=256).context("Media tool admission is missing")?.to_owned();
+    authority::record_tool(admitted["toolPolicySha512"].as_str().context("Media tool policy identity is missing")?,authority::ToolUse{name:name.into(),sha256,sha512,bytes:file.len()})?;
+    let admission=ToolAdmission{file,id};admission.current()?;
+    let scratch_root=crate::transaction::data_dir().join("tool-scratch");
+    if scratch_root.exists(){custody::protect_owned_directory(&scratch_root)?;}else{custody::private_directory(&scratch_root)?;}
+    let scratch=tempfile::Builder::new().prefix("operation-").tempdir_in(&scratch_root)?;
+    custody::protect_owned_directory(scratch.path())?;
+    let mut command=Command::new(&selected);command.env_clear();
+    let environment=admitted["environment"].as_object().context("Media tool public environment is missing")?;
+    if environment.len()>64{bail!("Media tool environment exceeds its bound");}
+    for (k,v) in environment{
+        if k.is_empty()||k.len()>128||!k.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'_')
+            ||k.starts_with("KI_")||k.starts_with("LD_")||k.starts_with("DYLD_")
+            ||matches!(k.as_str(),"NODE_OPTIONS"|"NODE_PATH"|"PYTHONPATH"|"PYTHONHOME"|"PERL5OPT"|"RUBYOPT"|"RUBYLIB"|"BASH_ENV"|"ENV"){
+            bail!("Media tool environment rejected");
         }
-        command.args(["-config", "", "-charset", "UTF8", "-charset", "filename=UTF8", "-@", "-"]);
-        Some(exiftool_argfile(&args[2..])?)
-    } else { command.args(args); None };
-    command.stdin(if input.is_some() {Stdio::piped()} else {Stdio::null()}).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)] {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // CREATE_NO_WINDOW, no shell involved.
+        let v=v.as_str().filter(|s|s.len()<=32768&&!s.contains('\0')).context("Media tool environment rejected")?;
+        command.env(k,v);
     }
-    let mut child = command.spawn().with_context(|| format!("{name} is unavailable. Configure its executable in Tools, or add it to PATH."))?;
-    let input_thread = input.map(|bytes| {
-        let mut stdin = child.stdin.take().expect("Piped tool stdin");
-        thread::spawn(move || stdin.write_all(&bytes))
-    });
-    let out = child.stdout.take().context("Missing stdout pipe")?;
-    let err = child.stderr.take().context("Missing stderr pipe")?;
-    let stdout_thread = thread::spawn(move || read_bounded(out, 16 * 1024 * 1024));
-    let stderr_thread = thread::spawn(move || read_bounded(err, 2 * 1024 * 1024));
-    let status = child.wait_timeout(Duration::from_secs(timeout))?;
-    if status.is_none() { let _ = child.kill(); let _ = child.wait(); }
-    let (stdout, truncated) = stdout_thread.join().unwrap_or_default();
-    let (stderr, _) = stderr_thread.join().unwrap_or_default();
-    let input_result = input_thread.map(|writer| writer.join());
-    let status = status.context("Media tool timed out; the staged file was not committed")?;
-    if !status.success() { bail!("{name} failed: {}", String::from_utf8_lossy(&stderr)); }
-    if let Some(result) = input_result { result.map_err(|_| anyhow::anyhow!("Tool argument writer failed"))??; }
-    if truncated { bail!("{name} output exceeds the inspection limit"); }
+    let working_directory=std::path::PathBuf::from(admitted["workingDirectory"].as_str().context("Admitted tool working directory is missing")?);
+    if !working_directory.is_absolute(){bail!("Admitted tool working directory must be absolute");}
+    let _working_parents=custody::parent_leases(&working_directory.join("admission"),true)?;
+    command.current_dir(&working_directory).env("HOME",scratch.path()).env("USERPROFILE",scratch.path())
+        .env("TMPDIR",scratch.path()).env("TEMP",scratch.path()).env("TMP",scratch.path())
+        .env("LC_ALL","C").env("OMP_THREAD_LIMIT","1");
+    // ExifTool's existing UTF-8 argument transport is retained. Only the
+    // independently admitted executable receives these private arguments.
+    let input=if cfg!(windows)&&name=="exiftool"{
+        if args.first().map(String::as_str)!=Some("-config")||args.get(1).map(String::as_str)!=Some(""){bail!("ExifTool calls must disable user configuration");}
+        command.args(["-config","","-charset","UTF8","-charset","filename=UTF8","-@","-"]);
+        Some(Zeroizing::new(exiftool_argfile(&args[2..])?))
+    }else{command.args(args);None};
+    command.stdin(if input.is_some(){Stdio::piped()}else{Stdio::null()}).stdout(Stdio::piped()).stderr(Stdio::piped());
+    admission.current()?;let mut child=ProcessTree::spawn(&mut command).context("Admitted media tool could not be started")?;
+    let input_thread=input.map(|bytes|{let mut stdin=child.stdin.take().expect("Piped tool stdin");thread::spawn(move||stdin.write_all(&bytes))});
+    let stdout=child.stdout.take().context("Missing tool output pipe")?;
+    let stderr=child.stderr.take().context("Missing tool diagnostic pipe")?;
+    let out_thread=thread::spawn(move||read_bounded(stdout,16*1024*1024));
+    let err_thread=thread::spawn(move||read_bounded(stderr,2*1024*1024));
+    let deadline=std::time::Instant::now()+Duration::from_secs(timeout);
+    let result=(||->Result<std::process::ExitStatus>{
+        loop{
+            admission.current()?;
+            if let Some(status)=child.try_wait()?{return Ok(status);}
+            if std::time::Instant::now()>=deadline{bail!("Media tool timed out; no successful commit is reported");}
+            thread::sleep(Duration::from_millis(50));
+        }
+    })();
+    let cleanup=child.kill().and_then(|_|child.wait().map(|_|()));
+    let (mut stdout,truncated)=out_thread.join().map_err(|_|anyhow::anyhow!("Media output reader failed"))?;
+    let (mut stderr,_)=err_thread.join().map_err(|_|anyhow::anyhow!("Media diagnostic reader failed"))?;
+    stderr.zeroize();
+    let input_result=input_thread.map(|writer|writer.join());
+    if let Err(e)=cleanup{stdout.zeroize();return Err(e);}
+    let status=match result{Ok(s)=>s,Err(e)=>{stdout.zeroize();return Err(e);}};
+    if !status.success(){stdout.zeroize();bail!("Media tool failed; no successful commit is reported");}
+    if let Some(result)=input_result{if !matches!(result,Ok(Ok(()))){stdout.zeroize();bail!("Media tool input transfer failed");}}
+    if truncated{stdout.zeroize();bail!("Media tool output exceeds the inspection limit");}
+    if let Err(e)=admission.current(){stdout.zeroize();return Err(e);}
+    drop(child);scratch.close().context("Private media-tool scratch cleanup failed")?;drop(admission);
     Ok(stdout)
 }
 fn exiftool_argfile(args: &[String]) -> Result<Vec<u8>> {

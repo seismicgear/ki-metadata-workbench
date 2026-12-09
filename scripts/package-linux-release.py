@@ -9,6 +9,8 @@ import shutil
 import struct
 import subprocess
 import sys
+from pqc_release import (identity, copy_bound, source_inputs, lockfiles,
+                         capture_linux, evidence_bundle, vendor_pins)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,6 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 def sha256(file):
     with file.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def sha512(file):
+    with file.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha512').hexdigest()
 
 
 def encoded(value):
@@ -67,6 +74,18 @@ def main():
     dynamic = subprocess.check_output(['readelf', '-d', str(native)], text=True)
     libraries = re.findall(r'\(NEEDED\).*\[(.+?)\]', dynamic)
     runtime['native_dynamic_libraries'] = libraries
+    runtime_root = ROOT / 'release/linux-unpacked'
+    core_identity = identity(runtime_root / 'resources/bin/ki-meta')
+    assert core_identity['sha256'] == runtime['native_core_sha256']
+    runtime['native_core_sha512'] = core_identity['sha512']
+    exe_identity = identity(runtime_root / 'ki-metadata-workbench')
+    assert exe_identity['sha256'] == runtime['installed_executable']['sha256']
+    assert exe_identity['bytes'] == runtime['installed_executable']['bytes']
+    runtime['installed_executable']['sha512'] = exe_identity['sha512']
+    for resource in runtime['resources']:
+        current = identity(runtime_root / resource['path'])
+        assert current['bytes'] == resource['bytes'] and current['sha256'] == resource['sha256']
+        resource['sha512'] = current['sha512']
     (evidence / 'linux-runtime-integrity.json').write_bytes(encoded(runtime))
     destination = ROOT / 'release/publish'
     destination.mkdir(parents=True, exist_ok=True)
@@ -76,9 +95,19 @@ def main():
         name = f'KI-Metadata-Workbench-{version}-Linux-x64.{extension}'
         source = ROOT / 'release' / name
         assert source.is_file() and source.stat().st_size > 1_000_000, f'Missing Linux package: {name}'
-        shutil.copy2(source, destination / name)
+        copy_bound(source, destination / name)
         artifacts.append({'kind': kind, 'filename': name, 'bytes': source.stat().st_size,
-                          'sha256': sha256(destination / name), 'unsigned': True})
+                          'sha256': sha256(destination / name), 'sha512': sha512(destination / name), 'unsigned': True})
+    runtime_inventories = capture_linux(ROOT, destination, pkg,
+        destination / f'KI-Metadata-Workbench-{version}-Linux-x64.AppImage',
+        destination / f'KI-Metadata-Workbench-{version}-Linux-x64.deb')
+    existing_evidence = evidence_bundle(ROOT, destination, 'linux', [
+        'linux-install-acceptance.json', 'linux-packaged-desktop.json',
+        'linux-appimage-desktop.json', 'linux-installed-runtime.json',
+        'linux-appimage-runtime.json', 'linux-tools-build.json', 'linux-runtime-integrity.json'])
+    inputs = source_inputs(ROOT)
+    inputs_lockfiles = lockfiles(ROOT)
+    vendor = vendor_pins(ROOT, runtime_root, 'linux')
     run_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     tag = os.environ.get('KI_RELEASE_TAG', f'v{version}')
     provenance = {
@@ -88,6 +117,7 @@ def main():
         'release_url': f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/releases/tag/{tag}",
         'runner_os': os.environ.get('RUNNER_OS', 'Linux'), 'platform': 'linux', 'arch': 'x64',
         'unsigned': True, 'native_core_sha256': runtime['native_core_sha256'],
+        'native_core_sha512': runtime['native_core_sha512'],
         'native_dynamic_libraries': libraries, 'installed_executable': runtime['installed_executable'],
         'artifacts': artifacts, 'runtime_resource_files_verified': runtime['verified_resource_files'],
         'asar_source_files_verified': runtime['verified_app_files'], 'preview_bridge_excluded': True,
@@ -96,11 +126,18 @@ def main():
         'linux_tools_build': tool_build,
         'minimum_linux_build_baseline': 'Ubuntu 24.04 x64 / glibc 2.39',
         'appimage_prerequisites': ['Compatible Linux desktop libraries', 'Perl', 'IO::Compress::Brotli / IO::Uncompress::Brotli'],
-        'array_note': 'This unsigned GitHub release candidate is not an authenticated Array release envelope.',
+        'array_note': 'Final PQC publisher and offline-root approval must be attached and independently verified before publication or installation. This inventory does not claim Array catalog publication.',
+        'runtime_inventories': runtime_inventories, 'evidence': [existing_evidence],
+        'source_inputs': inputs, 'lockfiles': inputs_lockfiles, 'vendor_identity': vendor,
+        'runtime_dependencies': {'electron': pkg['devDependencies']['electron'],
+                                 'electron_builder': pkg['devDependencies']['electron-builder']},
+        'pqc_publisher_approval_attached': False,
     }
     (destination / 'BUILD_PROVENANCE-linux-x64.json').write_bytes(encoded(provenance))
     sums = ''.join(f'{sha256(file)}  {file.name}\n' for file in sorted(destination.iterdir()))
     (destination / 'SHA256SUMS-linux-x64.txt').write_text(sums, encoding='utf-8', newline='\n')
+    sums512 = ''.join(f'{sha512(file)}  {file.name}\n' for file in sorted(destination.iterdir()))
+    (destination / 'SHA512SUMS-linux-x64.txt').write_text(sums512, encoding='utf-8', newline='\n')
     print('Packaged two qualified Linux x64 downloads with platform-specific provenance and checksums.')
     print(sums, end='')
 

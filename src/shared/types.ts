@@ -4,7 +4,7 @@ export interface ImagePrivacy { removable_blocks: number; categories: string[]; 
 export interface RawField { namespace: string; key: string; value: string; writable: boolean }
 export interface Artwork { index: number; kind: string; mime: string; bytes: number; description: string; data_url: string | null }
 export interface Capabilities { fields: string[]; artwork: boolean; raw_edit: boolean; policies: Policy[]; writer: string }
-export interface Evidence {sha256:string;blake3:string;bytes_hashed:number;header_hex:string;detected_type:string|null;mime_type:string|null;extension_status:'compatible'|'mismatch'|'unknown';scope:string}
+export interface Evidence {sha256:string;sha512:string;blake3:string;bytes_hashed:number;header_hex:string;detected_type:string|null;mime_type:string|null;extension_status:'compatible'|'mismatch'|'unknown';scope:string}
 export interface SessionState {read_only:boolean;locked:boolean}
 export interface Inspection {
   path: string; name: string; kind: Kind; format: string; size: number; etag: string;
@@ -24,7 +24,7 @@ export interface SaveResult {
   output: string; backup: string | null; journal: string | null; verification: Verification;
   before: Inspection; after: Inspection; warnings: string[];
 }
-export interface Preset { id: string; name: string; fields: Record<string, string>; policy: Policy; builtin?: boolean }
+export interface Preset { id: string; name: string; fields: Record<string, string>; policy: Policy; builtin?: boolean; organization?: { publisher:string; packetSha512:string; epoch:number; generation:number } }
 export interface ToolStatus { available: boolean; version: string; error?: string }
 export interface Doctor { version: string; ffmpeg: ToolStatus; ffprobe: ToolStatus; exiftool: ToolStatus; native_documents: boolean; formats?: Record<string,string[]|string>; data_dir: string; native_audio: boolean; native_images: boolean }
 export interface PickResult { paths: string[]; warnings: string[] }

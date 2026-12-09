@@ -21,7 +21,7 @@ function validatePreset(value) {
   if (Object.keys(fields).length > 80) throw Error('Too many preset fields.');
   if (!POLICIES.has(value.policy)) throw Error('Invalid preset policy.');
   if (value.policy === 'strip_metadata' && Object.keys(fields).length) throw Error('Strip image metadata presets cannot add fields.');
-  const id = typeof value.id === 'string' && /^[a-z0-9-]{1,100}$/.test(value.id) && !value.id.startsWith('builtin-') ? value.id : require('node:crypto').randomUUID();
+  const id = typeof value.id === 'string' && /^[a-z0-9-]{1,100}$/.test(value.id) && !value.id.startsWith('builtin-') && !value.id.startsWith('org-') ? value.id : require('node:crypto').randomUUID();
   return { id, name: value.name.trim(), fields, policy: value.policy };
 }
 function validateSave(req) {

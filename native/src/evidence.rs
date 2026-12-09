@@ -1,7 +1,7 @@
 //! Read-only file identity. Signatures identify a container, never validate its contents.
 use anyhow::Result;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use std::{fs::File, io::Read, path::Path};
 
 struct Signature { name: &'static str, mime: &'static str, extensions: &'static [&'static str] }
@@ -53,6 +53,7 @@ pub fn fingerprint(path: &Path) -> Result<Value> {
     let mut file = File::open(path)?;
     let mut blake = blake3::Hasher::new();
     let mut sha = Sha256::new();
+    let mut sha512 = Sha512::new();
     let mut buffer = [0; 65536];
     let mut header = Vec::new();
     let mut bytes = 0u64;
@@ -60,12 +61,13 @@ pub fn fingerprint(path: &Path) -> Result<Value> {
         let count = file.read(&mut buffer)?;
         if count == 0 { break; }
         if header.is_empty() { header.extend_from_slice(&buffer[..count.min(64)]); }
-        blake.update(&buffer[..count]); sha.update(&buffer[..count]); bytes += count as u64;
+        blake.update(&buffer[..count]); sha.update(&buffer[..count]); sha512.update(&buffer[..count]); bytes += count as u64;buffer[..count].fill(0);
     }
     let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
     let detected = signature(&header);
     let status = detected.as_ref().map(|s| if s.extensions.contains(&extension.as_str()) { "compatible" } else if extension.is_empty() { "unknown" } else { "mismatch" }).unwrap_or("unknown");
     Ok(json!({
+        "sha512": format!("{:x}",sha512.finalize()),
         "sha256": sha.finalize().iter().map(|b|format!("{b:02x}")).collect::<String>(), "blake3": blake.finalize().to_hex().to_string(),
         "bytes_hashed": bytes, "header_hex": header.iter().take(32).map(|b|format!("{b:02x}")).collect::<Vec<_>>().join(" "),
         "detected_type": detected.as_ref().map(|s|s.name), "mime_type": detected.as_ref().map(|s|s.mime),

@@ -918,7 +918,7 @@ function renderEvidence(entry, root) {
         root.append(element('div', 'callout warning', 'File extension and signature disagree. Editing is disabled. Review the actual file type before using it in another application.'));
     const identity = element('section', 'evidence-card');
     identity.append(element('h2', '', 'Fingerprints'));
-    for (const [label, value] of [['SHA-256', evidence?.sha256 ?? 'Unavailable in this inspection'], ['BLAKE3', doc.etag]]) {
+    for (const [label, value] of [['SHA-256', evidence?.sha256 ?? 'Unavailable in this inspection'], ['SHA-512', evidence?.sha512 ?? 'Unavailable in this inspection'], ['BLAKE3', doc.etag]]) {
         const field = element('label', 'hash-field');
         field.append(element('span', 'eyebrow', label));
         const input = element('input', 'hash-value');
@@ -1160,21 +1160,21 @@ function renderPresets(root) {
         const card = element('div', 'preset-item');
         card.append(element('h3', '', preset.name));
         const detail = element('div', 'preset-tags');
-        detail.append(element('div', '', POLICY_LABELS[preset.policy]));
+        detail.append(element('div', '', POLICY_LABELS[preset.policy])); if (preset.organization) detail.append(element('span', 'tag', 'Organization publisher: ' + preset.organization.publisher)); else if (!preset.builtin) detail.append(element('span', 'tag', 'Local template'));
         if (preset.policy === 'strip_metadata')
             detail.append(element('div', '', 'JPEG, PNG and WebP only. Clears staged edits and prevents added tags.'));
         for (const [k, v] of Object.entries(preset.fields))
             detail.append(element('div', '', `${FIELDS.find(f => f.key === k)?.label ?? k}: ${v}`));
         card.append(detail);
         const row = element('div', 'row');
-        const apply = button('Apply to ' + (targets().length > 1 ? targets().length + ' selected files' : 'current file'), 'spark', () => { requireEdit(); const skipped = [], notes = []; let applied = 0; for (const e of targets()) {
-            const compatible = supportsPolicy(e.doc, preset.policy);
-            const keys = applyPreset(e.doc, e.patch, preset);
+        const apply = button('Apply to ' + (targets().length > 1 ? targets().length + ' selected files' : 'current file'), 'spark', async () => { requireEdit(); const selectedPreset = preset.organization ? (await bridge.presets()).find(item => item.id === preset.id && item.organization) : preset; if (!selectedPreset) throw Error('This organization policy is no longer available.'); const skipped = [], notes = []; let applied = 0; for (const e of targets()) {
+            const compatible = supportsPolicy(e.doc, selectedPreset.policy);
+            const keys = applyPreset(e.doc, e.patch, selectedPreset);
             if (keys.length)
                 skipped.push(e.doc.name + ': ' + keys.join(', '));
             if (compatible)
                 applied++;
-            if (compatible && preset.policy === 'strip_metadata') {
+            if (compatible && selectedPreset.policy === 'strip_metadata') {
                 const warnings = appearanceWarnings(e.doc);
                 if (warnings.length)
                     notes.push(e.doc.name + ': ' + warnings.join(' '));
@@ -1184,7 +1184,7 @@ function renderPresets(root) {
         apply.disabled = session.read_only || !active();
         row.append(apply);
         if (!preset.builtin)
-            row.append(button('Delete', 'trash', async () => { if (await confirmDialog('Delete preset?', 'This removes the template, not metadata in any file.')) {
+            row.append(button(preset.organization ? 'Remove pack' : 'Delete', 'trash', async () => { if (preset.organization || await confirmDialog('Delete preset?', 'This removes the template, not metadata in any file.')) {
                 presets = await bridge.deletePreset(preset.id);
                 render();
             } }, 'button small subtle'));
